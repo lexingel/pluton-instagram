@@ -35,9 +35,7 @@ def call(method, path, **params):
         raise RuntimeError(f"{e.code} {e.read().decode()[:500]}")
 
 
-def publish(image_url, caption):
-    c = call("POST", f"{UID}/media", image_url=image_url, caption=caption)
-    cid = c["id"]
+def wait_container(cid):
     for _ in range(20):  # konteyner hazır olana kadar bekle
         s = call("GET", cid, fields="status_code").get("status_code")
         if s == "FINISHED":
@@ -45,7 +43,27 @@ def publish(image_url, caption):
         if s == "ERROR":
             raise RuntimeError(f"konteyner hatası: {cid}")
         time.sleep(5)
+
+
+def publish(image_url, caption):
+    c = call("POST", f"{UID}/media", image_url=image_url, caption=caption)
+    cid = c["id"]
+    wait_container(cid)
     return call("POST", f"{UID}/media_publish", creation_id=cid)["id"]
+
+
+def publish_carousel(image_urls, caption):
+    child_ids = []
+    for image_url in image_urls:
+        c = call("POST", f"{UID}/media", image_url=image_url, is_carousel_item="true")
+        cid = c["id"]
+        wait_container(cid)
+        child_ids.append(cid)
+    parent = call("POST", f"{UID}/media", media_type="CAROUSEL",
+                  children=",".join(child_ids), caption=caption)
+    pid = parent["id"]
+    wait_container(pid)
+    return call("POST", f"{UID}/media_publish", creation_id=pid)["id"]
 
 
 def main():
@@ -62,13 +80,22 @@ def main():
                 continue
             if now - at > MAX_LATE:
                 p["status"] = "skipped_late"; changed = True
-                print(f"ATLANDI (geç): {mf} {p['file']}"); continue
-            url = f"{BASE}/{folder}/{urllib.parse.quote(p['file'])}"
-            print(f"YAYINLANIYOR: {url}")
+                label = ",".join(p.get("files") or [p.get("file", "")])
+                print(f"ATLANDI (geç): {mf} {label}"); continue
+            if p.get("type") == "carousel":
+                urls = [f"{BASE}/{folder}/{urllib.parse.quote(f)}" for f in p["files"]]
+                print(f"YAYINLANIYOR: carousel {urls}")
+            else:
+                urls = None
+                url = f"{BASE}/{folder}/{urllib.parse.quote(p['file'])}"
+                print(f"YAYINLANIYOR: {url}")
             if DRY:
                 continue
             try:
-                p["media_id"] = publish(url, p["caption"])
+                if p.get("type") == "carousel":
+                    p["media_id"] = publish_carousel(urls, p["caption"])
+                else:
+                    p["media_id"] = publish(url, p["caption"])
                 p["status"] = "published"
                 p["published_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
                 print("  OK", p["media_id"])

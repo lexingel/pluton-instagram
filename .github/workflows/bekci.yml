@@ -28,7 +28,7 @@ jobs:
           for mf in glob.glob("posts/*/manifest.json"):
               for p in json.load(open(mf, encoding="utf-8")):
                   if p.get("status") == "pending" and now - dt.datetime.fromisoformat(p["publish_at"]) > dt.timedelta(minutes=12):
-                      late.append(p["file"])
+                      late.append(",".join(p.get("files") or [p.get("file", "")]))
           print("late=" + ",".join(late))
           PY
       - name: Yayın işini tetikle
